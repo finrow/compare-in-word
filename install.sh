@@ -107,8 +107,9 @@ Select two Word documents in Finder and right-click: "Compare in Word" is in
 the menu (under Services if your menu is long).
 
 It needs two permissions, both for "Compare in Word" (not Finder):
-  - Accessibility: System Settings > Privacy & Security > Accessibility.
-    Switch on "Compare in Word". Without it the dialog cannot be filled in.
+  - Accessibility: System Settings > Privacy & Security > Device Control and
+    Data Access (called Accessibility on older macOS). Switch on "Compare in
+    Word". Without it the dialog cannot be filled in.
   - Automation: allow it to control Microsoft Word and System Events when
     macOS asks.
 

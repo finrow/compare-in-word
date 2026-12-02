@@ -28,9 +28,9 @@ is long).
 It needs two permissions, and the installer finishes by asking for them. Both
 are for **Compare in Word** itself, not Finder:
 
-- **Accessibility**: System Settings > Privacy & Security > Accessibility,
-  with **Compare in Word** switched on. This is what lets it fill in the
-  dialog.
+- **Accessibility**: System Settings > Privacy & Security > **Device Control
+  and Data Access** (called **Accessibility** before macOS 27), with
+  **Compare in Word** switched on. This is what lets it fill in the dialog.
 - **Automation**: allow it to control Microsoft Word and System Events when
   macOS asks.
 
@@ -77,9 +77,10 @@ Accessibility check.
 
 So the Quick Action no longer runs the AppleScript itself. It starts
 `Compare in Word.app` with `open`, and an app started through LaunchServices is its own
-responsible process. The prompts name Compare in Word, it has its own row under
-Accessibility, and the grant no longer depends on which Apple process happens to run
-Quick Actions in a given macOS release.
+responsible process. The prompts name Compare in Word, it has its own row in the
+Accessibility list (which macOS 27 titles "Device Control and Data Access"), and the grant
+no longer depends on which Apple process happens to run Quick Actions in a given macOS
+release.
 
 The app is a short AppleScript applet (`support/launcher.applescript`) that asks
 macOS whether it is trusted and then runs the real script. It is kept that small on
@@ -206,11 +207,12 @@ Word. Approve it, then run it again. You can review this under
 System Settings → Privacy & Security → Automation, in the **Compare in Word** row.
 
 **The dialog opens but the two fields are empty.** Filling them needs
-System Settings → Privacy & Security → **Accessibility**, with **Compare in Word**
-switched on. A run now checks this first and tells you, so an empty dialog means you chose
-**Fill In by Hand** — which still works, you just pick both documents yourself.
+System Settings → Privacy & Security → **Device Control and Data Access** (**Accessibility**
+on older macOS), with **Compare in Word** switched on. A run now checks this first and
+tells you, so an empty dialog means you chose **Fill In by Hand** — which still works, you
+just pick both documents yourself.
 
-If Compare in Word is not in the Accessibility list, run `./install.sh` again; its last
+If Compare in Word is not in that list, run `./install.sh` again; its last
 step makes macOS add the row. If the row is on and the fields are still empty, the app was
 rebuilt since you granted it (macOS ties the grant to the exact build). Reset it and grant
 it again:

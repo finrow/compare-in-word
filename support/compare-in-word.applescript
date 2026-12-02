@@ -247,13 +247,16 @@ on explainPermission(kind, canContinue)
 		set head to "Compare in Word is not allowed to control Word"
 		set msg to "In System Settings ▸ Privacy & Security ▸ Automation, find Compare in Word and switch on Microsoft Word and System Events." & ¬
 			return & return & "Then run the comparison again."
-		set goBtn to "Open Automation Settings"
+		set goBtn to "Open Settings"
 		set pane to "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
 	else
-		set head to "Compare in Word needs Accessibility permission"
-		set msg to "It fills in Word's Compare Documents dialog for you, and macOS asks your permission for that." & ¬
-			return & return & "In System Settings ▸ Privacy & Security ▸ Accessibility, switch on Compare in Word, then run the comparison again. This is needed once."
-		set goBtn to "Open Accessibility Settings"
+		-- macOS 27 renamed the Accessibility pane "Device Control and Data
+		-- Access" (the ACCESSIBILITY string in the Privacy & Security
+		-- extension). Name both, or the user hunts for a pane that is not there.
+		set head to "Compare in Word needs permission to fill in Word's dialog"
+		set msg to "In System Settings ▸ Privacy & Security ▸ Device Control and Data Access (called Accessibility on older macOS), switch on Compare in Word." & ¬
+			return & return & "Then run the comparison again. This is needed once."
+		set goBtn to "Open Settings"
 		set pane to "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 	end if
 	set otherBtn to "Not Now"
