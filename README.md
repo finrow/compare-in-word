@@ -23,9 +23,19 @@ cd compare-in-word
 
 Select two `.docx`, `.docm` or `.doc` files in Finder and right-click. The
 action is in the context menu (inside the **Services** submenu if your menu
-is long). The first run asks for two permissions: Automation (Finder
-controlling Word and System Events) and Accessibility for Finder, under
-System Settings > Privacy & Security. See Troubleshooting below.
+is long).
+
+It needs two permissions, and the installer finishes by asking for them. Both
+are for **Compare in Word** itself, not Finder:
+
+- **Accessibility**: System Settings > Privacy & Security > Accessibility,
+  with **Compare in Word** switched on. This is what lets it fill in the
+  dialog.
+- **Automation**: allow it to control Microsoft Word and System Events when
+  macOS asks.
+
+If either is missing when you run a comparison, it says which one and offers
+to open the right Settings page, before opening anything in Word.
 
 Set `AutoClickOK=0` in `settings.conf` if you would rather check the dialog
 over and press OK yourself.
@@ -44,11 +54,46 @@ Going through the real dialog turns out to be better anyway. Only three of its f
 controls are reachable from AppleScript, so any headless route would have been guessing at
 the other eleven; the dialog uses Word's genuine defaults for all of them.
 
+## Why there is a launcher app
+
+macOS does not grant Automation or Accessibility to a script. It grants them to the
+*responsible process*: whichever app started the chain of processes the script runs in.
+For a Finder Quick Action that is not Finder. It is `WorkflowServiceRunner`, an XPC service
+inside AppKit, and it is an Apple platform binary. macOS refuses to prompt for those, so
+the request to fill the dialog was denied without a word (`-25211`, "osascript is not
+allowed assistive access"), the dialog opened with both fields empty and OK greyed out,
+and there was nothing in System Settings to switch on. Adding Finder to the Accessibility
+list, which an earlier version of this README recommended, does nothing on a system where
+Finder is not the responsible process.
+
+This was read straight from the privacy log on macOS 27.2, rather than guessed:
+
+```bash
+/usr/bin/log show --last 5m --predicate 'subsystem == "com.apple.TCC"' | grep AUTHREQ_SUBJECT
+```
+
+which named `com.apple.automator.xpc.workflowServiceRunner` as the subject of the
+Accessibility check.
+
+So the Quick Action no longer runs the AppleScript itself. It starts
+`Compare in Word.app` with `open`, and an app started through LaunchServices is its own
+responsible process. The prompts name Compare in Word, it has its own row under
+Accessibility, and the grant no longer depends on which Apple process happens to run
+Quick Actions in a given macOS release.
+
+The app is a short AppleScript applet (`support/launcher.applescript`) that asks
+macOS whether it is trusted and then runs the real script. It is kept that small on
+purpose. The app is ad-hoc signed, so macOS identifies it by its exact contents, and
+rebuilding it discards the grants. `install.sh` rebuilds it only when
+`launcher.applescript` changes, so updating the scripts that do the work leaves the
+permissions alone.
+
 ## Files
 
 | Path | What it is |
 |---|---|
 | `~/Library/Services/Compare in Word.workflow` | The Quick Action. Registers the right-click menu item. |
+| `~/Library/Application Support/CompareInWord/Compare in Word.app` | The launcher. Holds the macOS permissions. Built by `install.sh`. |
 | `~/Library/Application Support/CompareInWord/compare-in-word.sh` | Entry point. Picks the baseline, materializes OneDrive files. |
 | `~/Library/Application Support/CompareInWord/compare-in-word.applescript` | Opens both documents, then fills the dialog's two fields. |
 | `~/Library/Application Support/CompareInWord/show-dialog.applescript` | Runs detached; holds the dialog open. See below. |
@@ -56,7 +101,8 @@ the other eleven; the dialog uses Word's genuine defaults for all of them.
 
 The Quick Action is a two-line stub that calls the shell script, so you can edit the
 installed scripts freely without reinstalling. In this repository the same files live in
-`support/` and `services/template/`; `install.sh` copies them into place.
+`support/` and `services/template/`; `install.sh` copies them into place and compiles
+`support/launcher.applescript` into the launcher app.
 
 ## Why there are two AppleScripts
 
@@ -157,13 +203,27 @@ is `.docx`, `.docm` or `.doc` — and only in Finder.
 
 **Nothing happens on first use.** The first run asks for permission to control Microsoft
 Word. Approve it, then run it again. You can review this under
-System Settings → Privacy & Security → Automation.
+System Settings → Privacy & Security → Automation, in the **Compare in Word** row.
 
-**The dialog opens but the two fields are empty.** Filling them needs a second permission:
-System Settings → Privacy & Security → **Accessibility**, with **Finder** enabled (add it
-with `+` → `/System/Library/CoreServices/Finder.app` if it isn't listed). The Quick Action
-runs as Finder, so that is the process that needs the grant. Without it the script falls
-back to opening the dialog empty, which still works — you just pick both documents yourself.
+**The dialog opens but the two fields are empty.** Filling them needs
+System Settings → Privacy & Security → **Accessibility**, with **Compare in Word**
+switched on. A run now checks this first and tells you, so an empty dialog means you chose
+**Fill In by Hand** — which still works, you just pick both documents yourself.
+
+If Compare in Word is not in the Accessibility list, run `./install.sh` again; its last
+step makes macOS add the row. If the row is on and the fields are still empty, the app was
+rebuilt since you granted it (macOS ties the grant to the exact build). Reset it and grant
+it again:
+
+```bash
+tccutil reset Accessibility com.compareinword.launcher
+```
+
+To check the permissions at any time without comparing anything:
+
+```bash
+open ~/Library/Application\ Support/CompareInWord/Compare\ in\ Word.app --args --setup
+```
 
 Whenever the fill fails, it writes what it saw to
 `~/Library/Application Support/CompareInWord/ui-dump.txt`. That file is the fastest way to

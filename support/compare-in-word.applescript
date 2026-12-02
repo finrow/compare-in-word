@@ -38,6 +38,14 @@
 --
 --  8. NEVER press Escape unless a menu is confirmed open. With no menu open it
 --     cancels the whole dialog.
+--
+--  9. Filling the dialog needs Accessibility permission, and macOS charges that
+--     to the RESPONSIBLE process, not to osascript. Started straight from a
+--     Quick Action that is Apple's WorkflowServiceRunner — a platform binary
+--     macOS will not prompt for, so the fill was refused silently (-25211) and
+--     the dialog sat there empty. Hence the launcher app (launcher.applescript)
+--     that runs this script, and the check below that says what is missing
+--     BEFORE anything is opened instead of failing halfway through.
 
 property startedAt : missing value
 property kDocWait : 30 -- ×0.1s to wait for both documents to open
@@ -45,6 +53,13 @@ property kWinWait : 100 -- ×0.1s to wait for the dialog to appear
 property kMenuWait : 20 -- ×0.1s to wait for a picker's menu to drop down
 
 on run argv
+	-- install.sh runs this once so the permission prompts come up at install
+	-- time rather than in the middle of the first comparison.
+	if (count of argv) ≥ 1 and (item 1 of argv) is "--setup" then
+		setupCheck()
+		return
+	end if
+
 	if (count of argv) < 2 then
 		display alert "Compare in Word" message "Internal error: expected two file paths." as warning
 		return
@@ -54,6 +69,12 @@ on run argv
 		compareDocs(item 1 of argv, item 2 of argv)
 	on error errMsg number errNum
 		if errNum is -128 then return
+		if errNum is -1743 then
+			-- "Not authorized to send Apple events": Automation was refused.
+			trace("blocked by Automation permission: " & errMsg)
+			explainPermission("automation", false)
+			return
+		end if
 		display alert "Compare in Word" message ¬
 			"Word could not compare these documents." & return & return & ¬
 			errMsg & " (" & errNum & ")" & return & return & ¬
@@ -67,6 +88,20 @@ on compareDocs(originalPath, revisedPath)
 	trace("applescript: start")
 	set origName to nameOf(originalPath)
 	set revName to nameOf(revisedPath)
+
+	-- Find out whether the dialog CAN be filled before opening anything. A
+	-- missing permission used to surface only after both documents and the
+	-- dialog were already up: an empty Compare Documents dialog with OK greyed
+	-- out, and no hint as to why.
+	set blockedBy to my permissionProblem()
+	if blockedBy is not "" then
+		trace("permission missing: " & blockedBy)
+		if not (my explainPermission(blockedBy, true)) then
+			trace("stopped so the permission can be granted")
+			return
+		end if
+		trace("continuing without it — the dialog will open unfilled")
+	end if
 
 	-- Decide the baseline BEFORE opening anything.
 	--
@@ -147,7 +182,17 @@ on compareDocs(originalPath, revisedPath)
 		fillDialog(origName, revName, "")
 	on error uiErr number uiNum
 		set filled to false
+		trace("fill failed: " & uiErr & " (" & uiNum & ")")
 		logLine("Fill failed: " & uiErr & " (" & uiNum & ")" & linefeed & (my dumpUI()))
+		-- A permission withdrawn or refused after the check above. Say so,
+		-- unless the user has already been told and chose to carry on.
+		if blockedBy is "" then
+			if uiNum is -1743 then
+				my explainPermission("automation", false)
+			else if (uiNum is -25211) or (uiErr contains "assistive") then
+				my explainPermission("accessibility", false)
+			end if
+		end if
 	end try
 
 	-- Only tidy up when we actually pressed OK. With AutoClickOK=0 the dialog
@@ -163,6 +208,100 @@ end compareDocs
 
 
 
+
+
+-- Which permission, if any, stands between this run and a filled-in dialog.
+-- Returns "", "accessibility" or "automation".
+on permissionProblem()
+	-- The launcher app asks macOS about itself and passes the answer down;
+	-- this script is osascript and cannot ask on the app's behalf.
+	set ax to ""
+	try
+		set ax to (system attribute "CIW_AX") as text
+	end try
+	if ax is "0" then return "accessibility"
+
+	-- "1", or "" when not started by the launcher (run by hand from Terminal,
+	-- say). Either way, try a real accessibility read. It is cheap, it is the
+	-- same call the fill makes, and it brings up the one-time "control System
+	-- Events" prompt here rather than partway through filling the dialog.
+	try
+		tell application "System Events"
+			tell process "Finder"
+				exists window 1
+			end tell
+		end tell
+	on error e number n
+		if n is -1743 then return "automation"
+		if (n is -25211) or (e contains "assistive") then return "accessibility"
+	end try
+	return ""
+end permissionProblem
+
+
+-- Say which permission is missing and offer to open the right Settings page.
+-- Returns true when the caller should carry on regardless (only offered when
+-- canContinue is true: the dialog then opens unfilled, to be completed by hand).
+on explainPermission(kind, canContinue)
+	if kind is "automation" then
+		set head to "Compare in Word is not allowed to control Word"
+		set msg to "In System Settings ▸ Privacy & Security ▸ Automation, find Compare in Word and switch on Microsoft Word and System Events." & ¬
+			return & return & "Then run the comparison again."
+		set goBtn to "Open Automation Settings"
+		set pane to "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+	else
+		set head to "Compare in Word needs Accessibility permission"
+		set msg to "It fills in Word's Compare Documents dialog for you, and macOS asks your permission for that." & ¬
+			return & return & "In System Settings ▸ Privacy & Security ▸ Accessibility, switch on Compare in Word, then run the comparison again. This is needed once."
+		set goBtn to "Open Accessibility Settings"
+		set pane to "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+	end if
+	set otherBtn to "Not Now"
+	if canContinue then set otherBtn to "Fill In by Hand"
+
+	try
+		tell current application to activate
+	end try
+	set r to display alert head message msg as warning buttons {otherBtn, goBtn} default button 2
+	if (button returned of r) is goBtn then
+		try
+			do shell script "/usr/bin/open " & quoted form of pane
+		end try
+		return false
+	end if
+	return canContinue
+end explainPermission
+
+
+-- `--setup`: check the permissions without touching any document.
+on setupCheck()
+	set startedAt to (current date)
+	set blockedBy to my permissionProblem()
+
+	-- Bring up the "control Microsoft Word" prompt now too — but only if Word
+	-- is already running; launching it just to ask would be rude.
+	if blockedBy is "" then
+		try
+			if application "Microsoft Word" is running then
+				tell application "Microsoft Word" to count documents
+			end if
+		on error e number n
+			if n is -1743 then set blockedBy to "automation"
+		end try
+	end if
+
+	if blockedBy is not "" then
+		trace("setup: permission missing: " & blockedBy)
+		explainPermission(blockedBy, false)
+		return
+	end if
+	trace("setup: permissions in place")
+	try
+		tell current application to activate
+	end try
+	display alert "Compare in Word is ready" message ¬
+		"Select two Word documents in Finder, right-click, and choose Compare in Word." buttons {"OK"} giving up after 30
+end setupCheck
 
 
 -- After the comparison: drop the baseline document and leave the user looking

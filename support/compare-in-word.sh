@@ -13,6 +13,7 @@
 
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APPLESCRIPT="$SELF_DIR/compare-in-word.applescript"
+LAUNCHER="$SELF_DIR/Compare in Word.app"
 TRACE="$SELF_DIR/trace.txt"
 LOCKDIR="$SELF_DIR/.running.lock"
 
@@ -240,11 +241,31 @@ if [ "$PRINT_ONLY" -eq 1 ]; then
 fi
 
 
-printf 'shell: handing off to applescript\n' >> "$TRACE"
-# Deliberately NOT `exec`: the EXIT trap must still run so the lock is released.
-/usr/bin/osascript "$APPLESCRIPT" "$ORIG" "$REV" "$REASON"
-_rc=$?
-printf 'shell: applescript exited %s\n' "$_rc" >> "$TRACE"
+# Run the AppleScript THROUGH the launcher app rather than directly.
+#
+# This shell is a child of Apple's WorkflowServiceRunner, and macOS charges
+# every Automation and Accessibility request to that process, not to osascript.
+# It is a platform binary, so macOS will not even prompt for it: the request to
+# fill Word's dialog is refused silently and the dialog sits there empty.
+# `open` starts the launcher through LaunchServices, which makes it its own
+# responsible process — one macOS can prompt for and list in System Settings.
+#
+# -n: always a fresh instance, so the arguments are never dropped onto one that
+#     is already running. -W: wait for it, so the lock is held for the run.
+# Neither is `exec`ed: the EXIT trap must still run so the lock is released.
+if [ -d "$LAUNCHER" ]; then
+    printf 'shell: handing off to the launcher app\n' >> "$TRACE"
+    /usr/bin/open -n -W "$LAUNCHER" --args "$ORIG" "$REV" "$REASON"
+    _rc=$?
+    printf 'shell: launcher exited %s\n' "$_rc" >> "$TRACE"
+else
+    # No launcher (scripts copied by hand, or osacompile failed at install).
+    # Still works wherever the calling process already holds the permissions.
+    printf 'shell: no launcher app, running osascript directly\n' >> "$TRACE"
+    /usr/bin/osascript "$APPLESCRIPT" "$ORIG" "$REV" "$REASON"
+    _rc=$?
+    printf 'shell: applescript exited %s\n' "$_rc" >> "$TRACE"
+fi
 # Always exit 0: the AppleScript reports its own failures in a readable dialog,
 # and a non-zero status here just makes Automator add a second, useless
 # "Run Shell Script encountered an error" alert on top of it.
